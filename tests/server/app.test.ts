@@ -1,5 +1,5 @@
 import request from 'supertest'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PORTAL_APPS } from '../../server/apps.ts'
 import { createPortal } from '../../server/app.ts'
 import { SESSION_TTL_MS, SessionStore } from '../../server/sessions.ts'
@@ -123,8 +123,11 @@ describe('GET /auth/callback', () => {
     await ctx.agent.get('/auth/login')
     const state = ctx.idp.pendings.at(-1)!.state
     ctx.idp.mode = 'login-failed'
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await ctx.agent.get('/auth/callback').query({ state, code: 'abc' })
     expect(res.status).toBe(400)
+    expect(errorLog).toHaveBeenCalledWith('登入失敗：', expect.any(Error))
+    errorLog.mockRestore()
     expect((await ctx.agent.get('/api/me')).status).toBe(401)
   })
 
@@ -186,12 +189,15 @@ describe('logout', () => {
     expect((await ctx.agent.get('/api/me')).status).toBe(401)
   })
 
-  it('POST 未登入 → 302 /，logoutUrl 未被呼叫', async () => {
+  it('POST 未登入 → 仍 302 到 logoutUrl，並清掉 cookie', async () => {
     const { agent, idp } = setup()
     const res = await agent.post('/auth/logout')
     expect(res.status).toBe(302)
-    expect(res.headers.location).toBe('/')
-    expect(idp.calls.logoutUrl).toBe(0)
+    expect(res.headers.location).toContain(FAKE_LOGOUT_URL)
+    expect(res.text).toBe('')
+    expect(idp.calls.logoutUrl).toBe(1)
+    const cookie = (res.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('portal_sid='))!
+    expect(cookie).toMatch(/portal_sid=;/)
   })
 
   it('GET /auth/logout → 404', async () => {

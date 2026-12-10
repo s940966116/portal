@@ -19,6 +19,17 @@ export type OidcIdpOptions = {
 }
 
 const SCOPE = 'openid email profile'
+const NETWORK_ERROR_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT'])
+
+function isNetworkFailure(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth++) {
+    if (current instanceof TypeError) return true
+    const code = (current as { code?: unknown }).code
+    if (typeof code === 'string' && NETWORK_ERROR_CODES.has(code)) return true
+    current = (current as { cause?: unknown }).cause
+  }
+  return false
+}
 
 export function createOidcIdpClient(opts: OidcIdpOptions): IdpClient {
   let configuration: Promise<oidc.Configuration> | undefined
@@ -72,6 +83,7 @@ export function createOidcIdpClient(opts: OidcIdpOptions): IdpClient {
         const name = typeof userInfo.name === 'string' && userInfo.name ? userInfo.name : email
         return { name, email }
       } catch (error) {
+        if (isNetworkFailure(error)) throw new IdpUnavailableError('token exchange failed', { cause: error })
         throw new LoginFailedError(error instanceof Error ? error.message : 'unknown error', { cause: error })
       }
     },

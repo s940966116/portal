@@ -1,8 +1,8 @@
-import { createSign, generateKeyPairSync } from 'node:crypto'
+import { createHash, createSign, generateKeyPairSync } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createOidcIdpClient } from '../../server/idp.ts'
+import { IdpUnavailableError, LoginFailedError, createOidcIdpClient } from '../../server/idp.ts'
 
 const REDIRECT_URI = 'http://localhost:5174/auth/callback'
 
@@ -21,6 +21,8 @@ async function startStubIdp(nonce: string) {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' }
   const tokenBodies: URLSearchParams[] = []
+  const tokenAuth: (string | undefined)[] = []
+  let expectedChallenge: string | undefined
   let issuer = ''
 
   function idToken(): string {
@@ -54,7 +56,17 @@ async function startStubIdp(nonce: string) {
       } else if (req.url === '/jwks') {
         send({ keys: [jwk] })
       } else if (req.url === '/token') {
-        tokenBodies.push(new URLSearchParams(Buffer.concat(chunks).toString()))
+        const body = new URLSearchParams(Buffer.concat(chunks).toString())
+        tokenBodies.push(body)
+        tokenAuth.push(req.headers.authorization)
+        const verifier = body.get('code_verifier') ?? ''
+        const challenge = createHash('sha256').update(verifier).digest('base64url')
+        if (req.headers.authorization !== `Basic ${Buffer.from('portal:secret').toString('base64')}` ||
+          challenge !== expectedChallenge) {
+          res.statusCode = 400
+          send({ error: 'invalid_grant' })
+          return
+        }
         send({ access_token: 'at', token_type: 'Bearer', id_token: idToken(), expires_in: 300 })
       } else if (req.url === '/me') {
         send({ sub: 'user-1', name: 'Ada', email: 'ada@example.com' })
@@ -66,7 +78,15 @@ async function startStubIdp(nonce: string) {
   })
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
   issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  return { issuer, tokenBodies }
+  return {
+    issuer,
+    tokenBodies,
+    tokenAuth,
+    expectChallenge(challenge: string) {
+      expectedChallenge = challenge
+    },
+    close: () => new Promise<void>((resolve) => server!.close(() => resolve())),
+  }
 }
 
 describe('createOidcIdpClient', () => {
@@ -81,6 +101,7 @@ describe('createOidcIdpClient', () => {
       postLogoutRedirectUri: 'http://localhost:5174/',
     })
     const pending = { state: 'state-1', nonce, codeVerifier: 'v'.repeat(43) }
+    stub.expectChallenge(createHash('sha256').update(pending.codeVerifier).digest('base64url'))
 
     const result = await idp.finishLogin(
       new URL('http://portal.invalid/auth/callback?code=abc&state=state-1&iss=' + encodeURIComponent(stub.issuer)),
@@ -90,6 +111,7 @@ describe('createOidcIdpClient', () => {
     expect(stub.tokenBodies).toHaveLength(1)
     expect(stub.tokenBodies[0].get('redirect_uri')).toBe(REDIRECT_URI)
     expect(stub.tokenBodies[0].get('code')).toBe('abc')
+    expect(stub.tokenAuth[0]).toMatch(/^Basic /)
     expect(result).toEqual({ name: 'Ada', email: 'ada@example.com' })
   })
 
@@ -108,5 +130,70 @@ describe('createOidcIdpClient', () => {
     expect(url.searchParams.get('client_id')).toBe('portal')
     expect(url.searchParams.get('post_logout_redirect_uri')).toBe('http://localhost:5174/')
     expect(url.searchParams.has('id_token_hint')).toBe(false)
+  })
+
+  it('startLogin 的授權網址帶 PKCE S256、scope、redirect_uri，state/nonce 與 pending 一致', async () => {
+    const stub = await startStubIdp('n')
+    const idp = createOidcIdpClient({
+      issuer: stub.issuer,
+      clientId: 'portal',
+      clientSecret: 'secret',
+      redirectUri: REDIRECT_URI,
+      postLogoutRedirectUri: 'http://localhost:5174/',
+    })
+
+    const { url, pending } = await idp.startLogin()
+
+    const params = new URL(url).searchParams
+    expect(url.startsWith(`${stub.issuer}/auth?`)).toBe(true)
+    expect(params.get('response_type')).toBe('code')
+    expect(params.get('client_id')).toBe('portal')
+    expect(params.get('scope')).toBe('openid email profile')
+    expect(params.get('redirect_uri')).toBe(REDIRECT_URI)
+    expect(params.get('code_challenge_method')).toBe('S256')
+    expect(params.get('code_challenge')).toBe(createHash('sha256').update(pending.codeVerifier).digest('base64url'))
+    expect(params.get('state')).toBe(pending.state)
+    expect(params.get('nonce')).toBe(pending.nonce)
+  })
+
+  it('換 token 時連不上 IdP → IdpUnavailableError', async () => {
+    const stub = await startStubIdp('n')
+    const idp = createOidcIdpClient({
+      issuer: stub.issuer,
+      clientId: 'portal',
+      clientSecret: 'secret',
+      redirectUri: REDIRECT_URI,
+      postLogoutRedirectUri: 'http://localhost:5174/',
+    })
+    await idp.logoutUrl()
+    await stub.close()
+
+    await expect(
+      idp.finishLogin(new URL('http://portal.invalid/auth/callback?code=abc&state=s'), {
+        state: 's',
+        nonce: 'n',
+        codeVerifier: 'v'.repeat(43),
+      }),
+    ).rejects.toBeInstanceOf(IdpUnavailableError)
+  })
+
+  it('IdP 拒絕授權碼 → LoginFailedError', async () => {
+    const stub = await startStubIdp('n')
+    const idp = createOidcIdpClient({
+      issuer: stub.issuer,
+      clientId: 'portal',
+      clientSecret: 'secret',
+      redirectUri: REDIRECT_URI,
+      postLogoutRedirectUri: 'http://localhost:5174/',
+    })
+    stub.expectChallenge('something-else')
+
+    await expect(
+      idp.finishLogin(new URL('http://portal.invalid/auth/callback?code=abc&state=s'), {
+        state: 's',
+        nonce: 'n',
+        codeVerifier: 'v'.repeat(43),
+      }),
+    ).rejects.toBeInstanceOf(LoginFailedError)
   })
 })
