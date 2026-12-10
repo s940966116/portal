@@ -1,6 +1,6 @@
 import express, { type Express, type Request, type Response } from 'express'
 import type { PortalApp } from './apps.ts'
-import { IdpUnavailableError, type IdpClient } from './idp.ts'
+import { IdpUnavailableError, LoginFailedError, type IdpClient } from './idp.ts'
 import type { SessionStore } from './sessions.ts'
 
 const SESSION_COOKIE = 'portal_sid'
@@ -66,19 +66,15 @@ export function createPortal({ idp, apps, sessions }: PortalOptions): Express {
       res.redirect(302, '/')
     } catch (error) {
       if (error instanceof IdpUnavailableError) return sendIdpUnavailable(res)
+      console.error('登入失敗：', error instanceof LoginFailedError ? (error.cause ?? error) : error)
       sendError(res, 400, '登入失敗，請重新登入。')
     }
   })
 
   app.post('/auth/logout', async (req, res) => {
     const sid = readSessionId(req)
-    const signedIn = sessions.get(sid)?.signedIn
     sessions.destroy(sid)
     res.clearCookie(SESSION_COOKIE, { path: '/' })
-    if (!signedIn) {
-      res.redirect(302, '/')
-      return
-    }
     try {
       res.status(302).location(await idp.logoutUrl()).end()
     } catch (error) {
