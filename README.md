@@ -23,6 +23,8 @@ Portal 的 issuer 是 `http://localhost:5173/oidc`（經 `login` 的 Vite 代理
 | `ISSUER` | `http://localhost:5173/oidc` | OIDC issuer，必須與 `auth-server` 的設定一致 |
 | `PORTAL_CLIENT_SECRET` | 無，必填 | `portal` client 的密鑰，與 `auth-server` 相同 |
 
+注意：`PORT` 必須與 `vite.config.ts` 的代理目標一致；`PORTAL_ORIGIN` 必須與 `auth-server/src/oidc/clients.ts` 登記的 redirect URI 與 post-logout URI 一致。只改其中一邊，登入會壞掉。
+
 ## 路徑
 
 Vite（5174）把 `/auth/*` 與 `/api/*` 代理到後端（4001）。
@@ -31,7 +33,7 @@ Vite（5174）把 `/auth/*` 與 `/api/*` 代理到後端（4001）。
 |---|---|
 | `GET /auth/login` | 開始 OIDC 授權碼流程（state、nonce、PKCE） |
 | `GET /auth/callback` | 換 token、驗證、建立 session，導回 `/` |
-| `POST /auth/logout` | 清掉 Portal session，導到 IdP 的 `/oidc/session/end` |
+| `POST /auth/logout` | 一律清掉 Portal session 與 cookie，並導到 IdP 的 `/oidc/session/end`（不論是否已登入，確保 SSO session 一併結束） |
 | `GET /api/me` | 已登入回 `{ name, email }`，未登入 401 |
 | `GET /api/apps` | 已登入回 app 清單，未登入 401 |
 

@@ -64,11 +64,12 @@ Portal 後端 ──(OIDC，issuer = http://localhost:5173/oidc)──► login 
 |---|---|
 | `GET /auth/login` | 產生 `state`、`nonce`、PKCE verifier，存進 session，導到授權端點 |
 | `GET /auth/callback` | 檢查 `state`，用 code 加 verifier 換 token，驗證 `nonce`，呼叫 userinfo，把使用者資料存進 session，導回 `/` |
-| `POST /auth/logout` | 清掉 Portal session，導到 IdP 的 `/oidc/session/end`（帶 `id_token_hint`），IdP 登出後回到 `/` |
+| `POST /auth/logout` | 清掉 Portal session，一律導到 IdP 的 `/oidc/session/end`（帶 `client_id` 與 `post_logout_redirect_uri`，不帶 `id_token_hint`；不論 Portal 是否有登入 session），IdP 登出後回到 `/` |
 | `GET /api/me` | 已登入回 `{ name, email }`；未登入回 401 |
 | `GET /api/apps` | 已登入回 app 清單；未登入回 401 |
 
-- session：記憶體內的 `Map`，cookie 為 `httpOnly`、`sameSite: lax`。重啟會清掉，與 `dev-client` 相同。session 保存 ID token（登出時需要）與使用者資料，**不保存 access token**。
+- session：記憶體內的 `Map`，cookie 為 `httpOnly`、`sameSite: lax`。重啟會清掉，與 `dev-client` 相同。session 只保存使用者名稱與 email，**不保存 ID token 與 access token**。
+- 2026-12-10 修訂：原本設計登出帶 `id_token_hint` 並在 session 保存 ID token；實作改為不帶 hint，因為不讓 token 出現在瀏覽器網址（anti-goal）。
 - scope 為 `openid email profile`。
 
 ### 前端（React）
