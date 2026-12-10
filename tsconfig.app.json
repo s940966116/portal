@@ -23,5 +23,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "tests/ui"]
+  "include": ["src", "tests/ui", "tests/setup.ts"]
 }

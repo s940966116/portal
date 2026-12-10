@@ -35,6 +35,7 @@ export default defineConfig({
         test: {
           name: 'ui',
           environment: 'jsdom',
+          setupFiles: ['./tests/setup.ts'],
           include: ['tests/ui/**/*.test.{ts,tsx}'],
         },
       },
