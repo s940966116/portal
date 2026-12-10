@@ -1,0 +1,85 @@
+import * as oidc from 'openid-client'
+import type { Pending, SignedIn } from './sessions.ts'
+
+export class IdpUnavailableError extends Error {}
+export class LoginFailedError extends Error {}
+
+export interface IdpClient {
+  startLogin(): Promise<{ url: string; pending: Pending }>
+  finishLogin(callbackUrl: URL, pending: Pending): Promise<SignedIn>
+  logoutUrl(idToken: string): Promise<string>
+}
+
+export type OidcIdpOptions = {
+  issuer: string
+  clientId: string
+  clientSecret: string
+  redirectUri: string
+  postLogoutRedirectUri: string
+}
+
+const SCOPE = 'openid email profile'
+
+export function createOidcIdpClient(opts: OidcIdpOptions): IdpClient {
+  let configuration: Promise<oidc.Configuration> | undefined
+
+  function getConfiguration(): Promise<oidc.Configuration> {
+    configuration ??= oidc
+      .discovery(new URL(opts.issuer), opts.clientId, undefined, oidc.ClientSecretBasic(opts.clientSecret), {
+        execute: [oidc.allowInsecureRequests],
+      })
+      .catch((error: unknown) => {
+        configuration = undefined
+        throw new IdpUnavailableError('discovery failed', { cause: error })
+      })
+    return configuration
+  }
+
+  return {
+    async startLogin() {
+      const config = await getConfiguration()
+      const pending: Pending = {
+        state: oidc.randomState(),
+        nonce: oidc.randomNonce(),
+        codeVerifier: oidc.randomPKCECodeVerifier(),
+      }
+      const url = oidc.buildAuthorizationUrl(config, {
+        redirect_uri: opts.redirectUri,
+        scope: SCOPE,
+        state: pending.state,
+        nonce: pending.nonce,
+        code_challenge: await oidc.calculatePKCECodeChallenge(pending.codeVerifier),
+        code_challenge_method: 'S256',
+      })
+      return { url: url.href, pending }
+    },
+
+    async finishLogin(callbackUrl, pending) {
+      const config = await getConfiguration()
+      try {
+        const tokens = await oidc.authorizationCodeGrant(config, callbackUrl, {
+          pkceCodeVerifier: pending.codeVerifier,
+          expectedState: pending.state,
+          expectedNonce: pending.nonce,
+          idTokenExpected: true,
+        })
+        const claims = tokens.claims()
+        if (!tokens.id_token || !claims) throw new Error('Token response has no ID token')
+        const userInfo = await oidc.fetchUserInfo(config, tokens.access_token, claims.sub)
+        const email = typeof userInfo.email === 'string' ? userInfo.email : ''
+        const name = typeof userInfo.name === 'string' && userInfo.name ? userInfo.name : email
+        return { idToken: tokens.id_token, name, email }
+      } catch (error) {
+        throw new LoginFailedError(error instanceof Error ? error.message : 'unknown error', { cause: error })
+      }
+    },
+
+    async logoutUrl(idToken) {
+      const config = await getConfiguration()
+      return oidc.buildEndSessionUrl(config, {
+        id_token_hint: idToken,
+        post_logout_redirect_uri: opts.postLogoutRedirectUri,
+      }).href
+    },
+  }
+}
