@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { PORTAL_APPS } from '../../server/apps.ts'
 import { createPortal } from '../../server/app.ts'
 import { SESSION_TTL_MS, SessionStore } from '../../server/sessions.ts'
-import { FAKE_AUTHORIZE_URL, FAKE_ID_TOKEN, FAKE_LOGOUT_URL, createFakeIdp } from './helpers/fakeIdp.ts'
+import { FAKE_AUTHORIZE_URL, FAKE_LOGOUT_URL, createFakeIdp } from './helpers/fakeIdp.ts'
 
 function setup() {
   const clock = { now: 1_000_000 }
@@ -169,32 +169,17 @@ describe('/api', () => {
     expect(res.body).toEqual(PORTAL_APPS)
   })
 
-  it('所有回應的 body 與 Set-Cookie 都不含 ID token', async () => {
-    const ctx = setup()
-    const { login, cb } = await signIn(ctx)
-    const responses = [
-      login,
-      cb,
-      await ctx.agent.get('/api/me'),
-      await ctx.agent.get('/api/apps'),
-      await ctx.agent.post('/auth/logout'),
-    ]
-    for (const res of responses) {
-      expect(res.text).not.toContain(FAKE_ID_TOKEN)
-      expect(JSON.stringify(res.body)).not.toContain(FAKE_ID_TOKEN)
-      expect(JSON.stringify(res.headers['set-cookie'] ?? [])).not.toContain(FAKE_ID_TOKEN)
-    }
-  })
 })
 
 describe('logout', () => {
-  it('POST 已登入 → 302 到 logoutUrl，帶 id token，之後 /api/me 401，cookie 被清除', async () => {
+  it('POST 已登入 → 302 到 logoutUrl（不帶 id_token_hint），之後 /api/me 401，cookie 被清除', async () => {
     const ctx = setup()
     await signIn(ctx)
     const res = await ctx.agent.post('/auth/logout')
     expect(res.status).toBe(302)
-    expect(res.headers.location).toBe(`${FAKE_LOGOUT_URL}?id_token_hint=${FAKE_ID_TOKEN}`)
-    expect(ctx.idp.lastLogoutHint).toBe(FAKE_ID_TOKEN)
+    expect(res.headers.location).toContain(FAKE_LOGOUT_URL)
+    expect(res.headers.location).not.toContain('id_token_hint')
+    expect(res.text).toBe('')
     const cookie = (res.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('portal_sid='))!
     expect(cookie).toMatch(/portal_sid=;/)
     expect(cookie).toMatch(/Expires=Thu, 01 Jan 1970/)

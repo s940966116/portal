@@ -7,7 +7,7 @@ export class LoginFailedError extends Error {}
 export interface IdpClient {
   startLogin(): Promise<{ url: string; pending: Pending }>
   finishLogin(callbackUrl: URL, pending: Pending): Promise<SignedIn>
-  logoutUrl(idToken: string): Promise<string>
+  logoutUrl(): Promise<string>
 }
 
 export type OidcIdpOptions = {
@@ -68,16 +68,16 @@ export function createOidcIdpClient(opts: OidcIdpOptions): IdpClient {
         const userInfo = await oidc.fetchUserInfo(config, tokens.access_token, claims.sub)
         const email = typeof userInfo.email === 'string' ? userInfo.email : ''
         const name = typeof userInfo.name === 'string' && userInfo.name ? userInfo.name : email
-        return { idToken: tokens.id_token, name, email }
+        return { name, email }
       } catch (error) {
         throw new LoginFailedError(error instanceof Error ? error.message : 'unknown error', { cause: error })
       }
     },
 
-    async logoutUrl(idToken) {
+    async logoutUrl() {
       const config = await getConfiguration()
       return oidc.buildEndSessionUrl(config, {
-        id_token_hint: idToken,
+        client_id: opts.clientId,
         post_logout_redirect_uri: opts.postLogoutRedirectUri,
       }).href
     },

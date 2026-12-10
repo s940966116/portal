@@ -5,7 +5,6 @@ import {
 } from '../../../server/idp.ts'
 import type { Pending, SignedIn } from '../../../server/sessions.ts'
 
-export const FAKE_ID_TOKEN = 'fake.id.token-SECRET'
 export const FAKE_AUTHORIZE_URL = 'http://idp.test/auth'
 export const FAKE_LOGOUT_URL = 'http://idp.test/session/end'
 
@@ -13,7 +12,6 @@ export type FakeIdp = IdpClient & {
   mode: 'ok' | 'login-failed' | 'unavailable'
   logoutMode: 'ok' | 'unavailable'
   calls: { startLogin: number; finishLogin: number; logoutUrl: number }
-  lastLogoutHint?: string
   pendings: Pending[]
 }
 
@@ -38,13 +36,12 @@ export function createFakeIdp(): FakeIdp {
       idp.calls.finishLogin++
       if (idp.mode === 'login-failed') throw new LoginFailedError('bad code')
       if (idp.mode === 'unavailable') throw new IdpUnavailableError('down')
-      return { idToken: FAKE_ID_TOKEN, name: 'Ada <b>', email: 'ada@example.com' }
+      return { name: 'Ada <b>', email: 'ada@example.com' }
     },
-    async logoutUrl(idToken: string) {
+    async logoutUrl() {
       idp.calls.logoutUrl++
-      idp.lastLogoutHint = idToken
       if (idp.logoutMode === 'unavailable') throw new IdpUnavailableError('down')
-      return `${FAKE_LOGOUT_URL}?id_token_hint=${idToken}`
+      return `${FAKE_LOGOUT_URL}?client_id=portal&post_logout_redirect_uri=http%3A%2F%2Fportal.test%2F`
     },
   }
   return idp

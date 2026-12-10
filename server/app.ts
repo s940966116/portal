@@ -72,15 +72,15 @@ export function createPortal({ idp, apps, sessions }: PortalOptions): Express {
 
   app.post('/auth/logout', async (req, res) => {
     const sid = readSessionId(req)
-    const idToken = sessions.get(sid)?.signedIn?.idToken
+    const signedIn = sessions.get(sid)?.signedIn
     sessions.destroy(sid)
     res.clearCookie(SESSION_COOKIE, { path: '/' })
-    if (!idToken) {
+    if (!signedIn) {
       res.redirect(302, '/')
       return
     }
     try {
-      res.status(302).location(await idp.logoutUrl(idToken)).end()
+      res.status(302).location(await idp.logoutUrl()).end()
     } catch (error) {
       if (error instanceof IdpUnavailableError) return sendIdpUnavailable(res)
       throw error

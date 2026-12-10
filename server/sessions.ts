@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
 export type Pending = { state: string; nonce: string; codeVerifier: string }
-export type SignedIn = { idToken: string; name: string; email: string }
+export type SignedIn = { name: string; email: string }
 export type Session = { pending?: Pending; signedIn?: SignedIn }
 
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000
