@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "dev:server": "tsx watch --env-file-if-exists=.env server/main.ts",
+    "dev:all": "concurrently -n server,web \"npm:dev:server\" \"npm:dev\"",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
@@ -37,6 +38,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/supertest": "^7.2.1",
     "@vitejs/plugin-react": "^6.1.2",
+    "concurrently": "^10.1.0",
     "jsdom": "^31.0.1",
     "oxlint": "^1.90.0",
     "supertest": "^7.3.2",
