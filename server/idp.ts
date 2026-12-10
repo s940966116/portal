@@ -56,8 +56,10 @@ export function createOidcIdpClient(opts: OidcIdpOptions): IdpClient {
 
     async finishLogin(callbackUrl, pending) {
       const config = await getConfiguration()
+      const currentUrl = new URL(opts.redirectUri)
+      currentUrl.search = callbackUrl.search
       try {
-        const tokens = await oidc.authorizationCodeGrant(config, callbackUrl, {
+        const tokens = await oidc.authorizationCodeGrant(config, currentUrl, {
           pkceCodeVerifier: pending.codeVerifier,
           expectedState: pending.state,
           expectedNonce: pending.nonce,
